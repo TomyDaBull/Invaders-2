@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>8-Bit Invaders+ (Android Ready)</title>
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin:0; height:100%; background:#000; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    body { overflow:hidden; }
+    .wrap{
+      position:fixed; inset:0;
+      display:flex; align-items:center; justify-content:center;
+      padding: env(safe-area-inset-top) env(safe-area-inset-right) calc(110px + env(safe-area-inset-bottom)) env(safe-area-inset-left);
+      box-sizing:border-box;
+    }
+    canvas{
+      image-rendering: pixelated; image-rendering: crisp-edges;
+      background:#000;
+      border:2px solid #222;
+      width:min(94vw, 540px);
+      height:auto;
+      touch-action:none;
+    }
+    .hud{
+      position:fixed; top: env(safe-area-inset-top); left:0; right:0;
+      display:flex; align-items:center; justify-content:space-between;
+      gap:10px; padding:10px;
+      pointer-events:none;
+      box-sizing:border-box;
+    }
+    .hud>div{
+      pointer-events:none;
+      padding:8px 10px;
+      border:1px solid #222;
+      background:rgba(0,0,0,0.55);
+      font-size:12px;
+      white-space:nowrap;
+    }
+    .centerHint{ opacity:0.9; text-align:center; flex:1; white-space:normal; }
+    .btns{
+      position:fixed;
+      left:12px; right:12px;
+      bottom: calc(12px + env(safe-area-inset-bottom));
+      display:flex; gap:10px; justify-content:space-between; align-items:center;
+      user-select:none;
+    }
+    .btnGroup{ display:flex; gap:10px; }
+    button{
+      font:16px ui-monospace, monospace;
+      background:#0b0b0b; color:#e7e7e7;
+      border:1px solid #2a2a2a;
+      padding:14px 16px;
+      border-radius:14px;
+      min-width:74px;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+    button:active{ transform: translateY(1px); }
+    .smallBtn{ min-width:96px; }
+    .overlay{
+      position:fixed; inset:0;
+      display:flex; align-items:center; justify-content:center;
+      padding:20px;
+      background: rgba(0,0,0,0.75);
+      box-sizing:border-box;
+      touch-action: manipulation;
+    }
+    .card{
+      width:min(520px, 92vw);
+      border:1px solid #2a2a2a;
+      background: rgba(0,0,0,0.75);
+      border-radius:18px;
+      padding:16px;
+      box-sizing:border-box;
+      text-align:center;
+    }
+    .title{ font-size:16px; margin:0 0 8px; }
+    .desc{ font-size:12px; opacity:0.92; margin:0 0 12px; line-height:1.4; }
+    .row{ display:flex; gap:10px; flex-wrap:wrap; justify-content:center; }
+    .pill{
+      display:inline-block;
+      padding:6px 10px;
+      border:1px solid #222;
+      border-radius:999px;
+      background: rgba(0,0,0,0.6);
+      font-size:12px;
+      margin:4px 6px;
+    }
+  </style>
+</head>
+<body>
+  <div class="hud">
+    <div id="score">SCORE 00000</div>
+    <div id="mid" class="centerHint">Tap START (or anywhere on overlay) to play</div>
+    <div id="rightHud">LIVES 3 • LVL 1</div>
+  </div>
+
+  <div class="wrap">
+    <canvas id="c" width="240" height="320"></canvas>
+  </div>
+
+  <div class="btns" aria-hidden="true">
+    <div class="btnGroup">
+      <button id="leftBtn">◀</button>
+      <button id="shootBtn">FIRE</button>
+      <button id="rightBtn">▶</button>
+    </div>
+    <div class="btnGroup">
+      <button id="pauseBtn" class="smallBtn">PAUSE</button>
+      <button id="restartBtn" class="smallBtn">RESTART</button>
+    </div>
+  </div>
+
+  <div id="overlay" class="overlay">
+    <div class="card">
+      <h1 class="title">8-Bit Invaders+ (Android Ready)</h1>
+      <p class="desc">
+        Levels, boss waves, powerups, and 8-bit sounds. Mobile audio unlocks when you start.
+        <br><b>Tap START or tap anywhere on this overlay.</b>
+      </p>
+      <div>
+        <span class="pill">Touch: hold ◀/▶</span>
+        <span class="pill">Touch: tap/hold FIRE</span>
+        <span class="pill">Keyboard: ← → Space</span>
+        <span class="pill">P pause • R restart</span>
+      </div>
+      <div class="row" style="margin-top:12px;">
+        <button id="startBtn" class="smallBtn">START</button>
+        <button id="muteBtn" class="smallBtn">MUTE: OFF</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  // ===== Canvas =====
+  const canvas = document.getElementById("c");
+  const ctx = canvas.getContext("2d");
+  const W = canvas.width, H = canvas.height;
+
+  const UI = {
+    score: document.getElementById("score"),
+    mid: document.getElementById("mid"),
+    rightHud: document.getElementById("rightHud"),
+    overlay: document.getElementById("overlay"),
+    startBtn: document.getElementById("startBtn"),
+    muteBtn: document.getElementById("muteBtn"),
+  };
+
+  const clamp = (v,a,b) => Math.max(a, Math.min(b, v));
+  const pad5 = (n) => String(Math.max(0, n|0)).padStart(5, "0");
+
+  // ===== Audio (WebAudio) =====
+  let audioCtx = null;
+  let muted = false;
+  let beatTimer = 0;
+  let beatIndex = 0;
+
+  function ensureAudio() {
+    if (audioCtx) return;
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    audioCtx = new AC();
+  }
+
+  function beep(freq, dur=0.06, type="square", gain=0.03) {
+    if (!audioCtx || muted) return;
+    const t0 = audioCtx.currentTime;
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.type = type;
+    o.frequency.setValueAtTime(freq, t0);
+    g.gain.setValueAtTime(gain, t0);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(t0); o.stop(t0 + dur);
+  }
+
+  function noisePop(dur=0.07, gain=0.02) {
+    if (!audioCtx || muted) return;
+    const bufferSize = Math.floor(audioCtx.sampleRate * dur);
+    const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i=0;i<bufferSize;i++) data[i] = (Math.random()*2-1) * (1 - i/bufferSize);
+    const src = audioCtx.createBufferSource();
+    src.buffer = buffer;
+    const g = audioCtx.createGain();
+    g.gain.value = gain;
+    src.connect(g); g.connect(audioCtx.destination);
+    src.start();
+  }
+
+  function updateBeat(dt) {
+    if (!audioCtx || muted) return;
+    beatTimer -= dt;
+    if (beatTimer <= 0) {
+      const lvl = state.level;
+      const interval = clamp(0.45 - lvl*0.03, 0.16, 0.45);
+      beatTimer = interval;
+      const pattern = [220, 247, 196, 247];
+      const f = pattern[beatIndex % pattern.length] * (lvl >= 6 ? 2 : 1);
+      beep(f, 0.05, "square", 0.02);
+      beatIndex++;
+    }
+  }
+
+  // ===== Input =====
+  const keys = new Set();
+  let wantShoot = false;
+  let shootingHeld = false;
+
+  window.addEventListener("keydown", (e) => {
+    const codes = ["ArrowLeft","ArrowRight","Space","KeyP","KeyR"];
+    if (codes.includes(e.code)) e.preventDefault();
+    keys.add(e.code);
+    if (e.code === "Space") wantShoot = true;
+    if (e.code === "KeyP") togglePause();
+    if (e.code === "KeyR") resetGame();
+  }, {passive:false});
+  window.addEventListener("keyup", (e) => keys.delete(e.code));
+
+  // Touch buttons (pointer events)
+  const leftBtn = document.getElementById("leftBtn");
+  const rightBtn = document.getElementById("rightBtn");
+  const shootBtn = document.getElementById("shootBtn");
+  const pauseBtn = document.getElementById("pauseBtn");
+  const restartBtn = document.getElementById("restartBtn");
+
+  const pressHold = (btn, code) => {
+    const set = (v) => v ? keys.add(code) : keys.delete(code);
+    btn.addEventListener("pointerdown", (e) => { e.preventDefault(); set(true); btn.setPointerCapture(e.pointerId); }, {passive:false});
+    btn.addEventListener("pointerup",   (e) => { e.preventDefault(); set(false); }, {passive:false});
+    btn.addEventListener("pointercancel", () => set(false));
+    btn.addEventListener("pointerleave", () => set(false));
+  };
+  pressHold(leftBtn, "ArrowLeft");
+  pressHold(rightBtn, "ArrowRight");
+
+  shootBtn.addEventListener("pointerdown", (e) => { e.preventDefault(); wantShoot = true; shootingHeld = true; }, {passive:false});
+  shootBtn.addEventListener("pointerup",   (e) => { e.preventDefault(); shootingHeld = false; }, {passive:false});
+  shootBtn.addEventListener("pointercancel", () => shootingHeld = false);
+  shootBtn.addEventListener("pointerleave", () => shootingHeld = false);
+
+  pauseBtn.addEventListener("click", () => togglePause());
+  restartBtn.addEventListener("click", () => resetGame());
+
+  UI.muteBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation(); // don't trigger overlay-tap-to-start
+    muted = !muted;
+    UI.muteBtn.textContent = `MUTE: ${muted ? "ON" : "OFF"}`;
+    if (audioCtx && !muted) beep(440, 0.06, "square", 0.02);
+  });
+
+  // ===== Game State =====
+  const state = {
+    started: false,
+    running: false,
+    paused: false,
+    gameOver: false,
+
+    score: 0,
+    lives: 3,
+    level: 1,
+    wave: 1,
+    bossWaveEvery: 4,
+
+    px: W/2,
+    py: H - 22,
+    pw: 13,
+    ph: 7,
+    pSpeed: 120,
+
+    bullets: [],
+    bulletSpeed: 190,
+    shootCooldown: 0,
+    fireRateBase: 0.22,
+    fireRateMult: 1.0,
+    multiShot: 1,
+    spread: 0.10,
+    shieldTime: 0,
+
+    enemyBullets: [],
+    enemyBulletSpeed: 95,
+
+    invaders: [],
+    invDir: 1,
+    invStepDown: 10,
+    invMoveTimer: 0,
+    invMoveInterval: 0.55,
+    invStep: 18,
+
+    boss: null,
+
+    barriers: [],
+    powerups: [],
+    powerupFall: 42,
+
+    shakes: 0,
+    msgTimer: 0,
+    msgText: "",
+  };
+
+  function flashMsg(t, sec=1.1) { state.msgText = t; state.msgTimer = sec; }
+
+  function aabb(ax,ay,aw,ah,bx,by,bw,bh) {
+    return ax < bx + bw && ax + aw > bx && ay < by + bh && ay + ah > by;
+  }
+
+  function makeBarriers() {
+    state.barriers = [];
+    const baseY = H - 70;
+    const starts = [48, 108, 168];
+    for (const sx of starts) {
+      for (let by=0; by<4; by++) {
+        for (let bx=0; bx<6; bx++) {
+          const hole = (by === 3 && (bx === 2 || bx === 3)) || (by === 2 && (bx === 2 || bx === 3));
+          if (hole) continue;
+          state.barriers.push({ x: sx + bx*4, y: baseY + by*4, w: 4, h: 4, hp: 2 });
+        }
+      }
+    }
+  }
+
+  function makeInvadersForLevel(level) {
+    state.invaders = [];
+    const rows = clamp(4 + Math.floor(level/2), 4, 7);
+    const cols = 9;
+    const startX = 26, startY = 46;
+    const gapX = 18, gapY = 14;
+
+    state.invMoveInterval = clamp(0.55 - (level-1)*0.035, 0.16, 0.55);
+    state.invStep = clamp(18 + (level-1)*2, 18, 40);
+    state.enemyBulletSpeed = clamp(95 + (level-1)*6, 95, 150);
+
+    for (let r=0; r<rows; r++) {
+      for (let c=0; c<cols; c++) {
+        state.invaders.push({
+          x: startX + c*gapX,
+          y: startY + r*gapY,
+          w: 11, h: 7,
+          alive: true,
+          row: r,
+          value: (r === 0 ? 50 : r === 1 ? 40 : r === 2 ? 30 : 20)
+        });
+      }
+    }
+    state.invDir = 1;
+    state.invMoveTimer = 0;
+    state.boss = null;
+  }
+
+  function spawnBoss(level) {
+    const hp = 18 + level*3;
+    state.boss = {
+      x: W/2 - 28,
+      y: 34,
+      w: 56,
+      h: 12,
+      hp,
+      hpMax: hp,
+      dir: 1,
+      speed: clamp(28 + level*4, 28, 60),
+      shootTimer: 0,
+      shootInterval: clamp(1.1 - level*0.05, 0.55, 1.1),
+    };
+    flashMsg("BOSS WAVE!");
+    beep(110, 0.12, "square", 0.03);
+    beep(82, 0.12, "square", 0.03);
+  }
+
+  function maybeDropPowerup(x, y) {
+    const chance = clamp(0.10 + state.level*0.01, 0.10, 0.18);
+    if (Math.random() > chance) return;
+
+    const roll = Math.random();
+    let type = "RAPID";
+    if (roll < 0.28) type = "RAPID";
+    else if (roll < 0.52) type = "TRIPLE";
+    else if (roll < 0.74) type = "SHIELD";
+    else type = "LIFE";
+
+    state.powerups.push({ x, y, w: 9, h: 9, type });
+  }
+
+  function applyPowerup(type) {
+    if (type === "RAPID") {
+      state.fireRateMult = 0.62;
+      flashMsg("RAPID FIRE!");
+      beep(660, 0.06, "square", 0.03);
+    } else if (type === "TRIPLE") {
+      state.multiShot = 3;
+      flashMsg("TRIPLE SHOT!");
+      beep(523, 0.06, "square", 0.03);
+      beep(659, 0.06, "square", 0.03);
+    } else if (type === "SHIELD") {
+      state.shieldTime = Math.max(state.shieldTime, 7.0);
+      flashMsg("SHIELD!");
+      beep(330, 0.06, "triangle", 0.03);
+    } else if (type === "LIFE") {
+      state.lives += 1;
+      flashMsg("+1 LIFE!");
+      beep(880, 0.06, "square", 0.03);
+      beep(988, 0.06, "square", 0.03);
+    }
+  }
+
+  function resetGame() {
+    state.running = false;
+    state.paused = false;
+    state.gameOver = false;
+
+    state.score = 0;
+    state.lives = 3;
+    state.level = 1;
+    state.wave = 1;
+
+    state.px = W/2;
+    state.bullets = [];
+    state.enemyBullets = [];
+    state.powerups = [];
+
+    state.fireRateMult = 1.0;
+    state.multiShot = 1;
+    state.shieldTime = 0;
+
+    makeBarriers();
+    makeInvadersForLevel(state.level);
+
+    flashMsg("READY!");
+    UI.mid.textContent = "Tap START / overlay • Touch buttons • ← → Space";
+    UI.rightHud.textContent = `LIVES ${state.lives} • LVL ${state.level}`;
+  }
+
+  function startGame() {
+    state.started = true;
+    state.running = true;
+    state.paused = false;
+    state.gameOver = false;
+    flashMsg("GO!");
+    beep(440, 0.06, "square", 0.02);
+  }
+
+  function togglePause() {
+    if (!state.started) return;
+    if (state.gameOver) return;
+    state.paused = !state.paused;
+    flashMsg(state.paused ? "PAUSED" : "GO!");
+  }
+
+  function damagePlayer() {
+    if (state.shieldTime > 0) {
+      state.shieldTime = Math.max(0, state.shieldTime - 2.0);
+      flashMsg("SHIELD HIT!");
+      beep(220, 0.06, "triangle", 0.03);
+      return;
+    }
+    state.lives -= 1;
+    state.shakes = 0.14;
+    noisePop(0.08, 0.02);
+    flashMsg("HIT!");
+    state.multiShot = 1;
+    state.fireRateMult = 1.0;
+    if (state.lives <= 0) endGame(false);
+  }
+
+  function endGame(win) {
+    state.running = false;
+    state.gameOver = true;
+    flashMsg(win ? "YOU WIN!" : "GAME OVER", 2.0);
+    UI.mid.textContent = win ? "YOU WIN! Press R / Restart" : "GAME OVER. Press R / Restart";
+    if (win) { beep(523,0.08); beep(659,0.08); beep(784,0.10); }
+    else { beep(196,0.10); beep(147,0.12); beep(110,0.14); }
+  }
+
+  function nextWave() {
+    state.wave += 1;
+    state.level += 1;
+
+    state.bullets = [];
+    state.enemyBullets = [];
+    state.powerups = [];
+    makeBarriers();
+
+    const isBoss = (state.wave % state.bossWaveEvery === 0);
+    makeInvadersForLevel(state.level);
+    if (isBoss) spawnBoss(state.level);
+
+    flashMsg(isBoss ? "BOSS INCOMING!" : `WAVE ${state.wave}`);
+  }
+
+  // ===== Start from a reliable user gesture (Android-safe) =====
+  async function startFromUserGesture() {
+    ensureAudio();
+    try { if (audioCtx && audioCtx.state !== "running") await audioCtx.resume(); } catch {}
+
+    resetGame();
+    startGame();
+
+    UI.overlay.style.display = "none";
+    UI.mid.textContent = "Touch buttons or ← → Space • P pause • R restart";
+  }
+
+  // START button: pointerdown + touchstart fallback (fixes Android click issues)
+  UI.startBtn.addEventListener("pointerdown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    startFromUserGesture();
+  }, {passive:false});
+  UI.startBtn.addEventListener("touchstart", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    startFromUserGesture();
+  }, {passive:false});
+
+  // Overlay: tap anywhere to start (but ignore taps on buttons like MUTE)
+  UI.overlay.addEventListener("pointerdown", (e) => {
+    if (e.target && (e.target.id === "startBtn" || e.target.id === "muteBtn")) return;
+    e.preventDefault();
+    startFromUserGesture();
+  }, {passive:false});
+  UI.overlay.addEventListener("touchstart", (e) => {
+    if (e.target && (e.target.id === "startBtn" || e.target.id === "muteBtn")) return;
+    e.preventDefault();
+    startFromUserGesture();
+  }, {passive:false});
+
+  // Canvas: if overlay somehow gone but not started, tapping canvas starts
+  canvas.addEventListener("pointerdown", async (e) => {
+    if (!state.started) { e.preventDefault(); startFromUserGesture(); }
+  }, {passive:false});
+
+  // ===== Update Loop =====
+  let last = performance.now();
+  function tick(now) {
+    const dt = Math.min(0.033, (now - last)/1000);
+    last = now;
+
+    if (state.started && state.running && !state.paused) update(dt);
+    draw(dt);
+    requestAnimationFrame(tick);
+  }
+
+  function update(dt) {
+    updateBeat(dt);
+
+    state.msgTimer = Math.max(0, state.msgTimer - dt);
+    state.shootCooldown = Math.max(0, state.shootCooldown - dt);
+    state.shieldTime = Math.max(0, state.shieldTime - dt);
+
+    if (state.fireRateMult < 1.0) state.fireRateMult = Math.min(1.0, state.fireRateMult + dt*0.03);
+
+    let mv = 0;
+    if (keys.has("ArrowLeft")) mv -= 1;
+    if (keys.has("ArrowRight")) mv += 1;
+    state.px += mv * state.pSpeed * dt;
+    state.px = clamp(state.px, 8, W - 8);
+
+    if (shootingHeld) wantShoot = true;
+    const fireCd = state.fireRateBase * state.fireRateMult;
+
+    if (wantShoot && state.shootCooldown === 0) {
+      const baseX = state.px - 1;
+      if (state.multiShot === 1) {
+        state.bullets.push({ x: baseX, y: state.py - 9, w: 2, h: 6, vx: 0, vy: -state.bulletSpeed });
+      } else {
+        const a = state.spread, speed = state.bulletSpeed;
+        const shots = [{ang:0},{ang:-a},{ang:a}];
+        for (const s of shots) {
+          state.bullets.push({
+            x: baseX, y: state.py - 9, w: 2, h: 6,
+            vx: Math.sin(s.ang)*speed*0.45,
+            vy: -Math.cos(s.ang)*speed
+          });
+        }
+      }
+      state.shootCooldown = fireCd;
+      beep(880, 0.03, "square", 0.015);
+    }
+    wantShoot = false;
+
+    for (const b of state.bullets) { b.x += (b.vx||0)*dt; b.y += b.vy*dt; }
+    state.bullets = state.bullets.filter(b => b.y + b.h > -10 && b.y < H+10 && b.x > -10 && b.x < W+10);
+
+    for (const eb of state.enemyBullets) eb.y += eb.vy*dt;
+    state.enemyBullets = state.enemyBullets.filter(b => b.y < H + 12);
+
+    for (const p of state.powerups) p.y += state.powerupFall * dt;
+    state.powerups = state.powerups.filter(p => p.y < H + 20);
+
+    // collect powerups
+    const px = state.px - state.pw/2, py = state.py - state.ph/2;
+    for (const p of state.powerups) {
+      if (aabb(p.x,p.y,p.w,p.h, px,py,state.pw,state.ph)) {
+        p.y = H + 999;
+        applyPowerup(p.type);
+      }
+    }
+    state.powerups = state.powerups.filter(p => p.y < H + 100);
+
+    // invader movement (step)
+    state.invMoveTimer += dt;
+    if (state.invMoveTimer >= state.invMoveInterval) {
+      state.invMoveTimer = 0;
+
+      let minX = Infinity, maxX = -Infinity, maxY = -Infinity;
+      for (const inv of state.invaders) if (inv.alive) {
+        minX = Math.min(minX, inv.x);
+        maxX = Math.max(maxX, inv.x + inv.w);
+        maxY = Math.max(maxY, inv.y + inv.h);
+      }
+
+      const aliveCount = state.invaders.filter(i=>i.alive).length;
+      if (aliveCount > 0) {
+        const speedup = clamp(1.0 - aliveCount / Math.max(1, state.invaders.length), 0, 0.8);
+        state.invMoveInterval = clamp(state.invMoveInterval * (0.995 - speedup*0.002), 0.12, 0.65);
+      }
+
+      const hitRight = maxX >= W - 10;
+      const hitLeft  = minX <= 10;
+
+      if ((hitRight && state.invDir === 1) || (hitLeft && state.invDir === -1)) {
+        state.invDir *= -1;
+        for (const inv of state.invaders) if (inv.alive) inv.y += state.invStepDown;
+        beep(220, 0.03, "square", 0.012);
+      } else {
+        for (const inv of state.invaders) if (inv.alive) inv.x += state.invDir * state.invStep;
+      }
+
+      if (maxY >= state.py - 8) endGame(false);
+
+      const alive = state.invaders.filter(i=>i.alive);
+      if (alive.length) {
+        const shootChance = clamp(0.16 + state.level*0.02 + (1 - alive.length/Math.max(1,state.invaders.length))*0.25, 0.16, 0.60);
+        if (Math.random() < shootChance) {
+          const col = Math.floor(Math.random() * 9);
+          const columnInvs = alive.filter(i => Math.rou
